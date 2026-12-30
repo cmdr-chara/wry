@@ -1,0 +1,67 @@
+name: Validate Android deadlocks
+on:
+  push:
+    branches: [validate/android-deadlocks-2023]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.92
+        with:
+          targets: x86_64-linux-android
+          components: rustfmt
+      - name: Configure NDK linker
+        run: |
+          set -euxo pipefail
+          ndk="${ANDROID_NDK_LATEST_HOME:-}"
+          if [ ! -d "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin" ]; then
+            ndk=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          fi
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$bin/x86_64-linux-android24-clang"
+          echo "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$bin/x86_64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "CC_x86_64_linux_android=$bin/x86_64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "CXX_x86_64_linux_android=$bin/x86_64-linux-android24-clang++" >> "$GITHUB_ENV"
+          echo "AR_x86_64_linux_android=$bin/llvm-ar" >> "$GITHUB_ENV"
+      - name: Build original and patched regression binaries
+        run: |
+          set -euxo pipefail
+          build_test() {
+            cargo test --locked --lib --target x86_64-linux-android --no-default-features --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/cargo-artifacts.json"
+            python - "$1" <<'PY'
+          import json, os, shutil, sys
+          from pathlib import Path
+          rows = [json.loads(line) for line in Path(os.environ['RUNNER_TEMP'], 'cargo-artifacts.json').read_text().splitlines()]
+          paths = [row['executable'] for row in rows if row.get('reason') == 'compiler-artifact' and row.get('executable') and row.get('target', {}).get('name') == 'wry' and row.get('profile', {}).get('test')]
+          assert len(paths) == 1, paths
+          shutil.copyfile(paths[0], os.path.join(os.environ['RUNNER_TEMP'], sys.argv[1]))
+          PY
+          }
+          python .github/wry-validation/baseline.py
+          build_test wry-baseline
+          git restore --source HEAD -- src/android/main_pipe.rs src/android/mod.rs src/android/binding.rs
+          build_test wry-fixed
+      - name: Enable emulator KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Execute both versions on Android emulator
+        uses: ReactiveCircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          script: bash .github/wry-validation/run.sh
+      - name: Formatting check
+        run: cargo fmt --all -- --check
