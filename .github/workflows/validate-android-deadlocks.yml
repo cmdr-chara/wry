@@ -37,7 +37,7 @@ jobs:
         run: |
           set -euxo pipefail
           build_test() {
-            cargo test --locked --lib --target x86_64-linux-android --no-default-features --features winit/android-native-activity --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/cargo-artifacts.json"
+            cargo test --locked --lib --target x86_64-linux-android --no-default-features --features os-webview,winit/android-native-activity --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/cargo-artifacts.json"
             python - "$1" <<'PY'
           import json, os, shutil, sys
           from pathlib import Path

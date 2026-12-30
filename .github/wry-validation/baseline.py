@@ -7,6 +7,8 @@ for name in ['main_pipe', 'mod']:
     path = Path(f'src/android/{name}.rs')
     test = marker + path.read_text().rsplit(marker, 1)[1]
     original = subprocess.check_output(['git', 'show', f'{base}:{path}'], text=True)
+    if name == 'main_pipe':
+        test = test.replace('  use super::*;', '  use super::*;\n  use std::io;', 1)
     if name == 'mod':
         # Same lock-held invocation as the existing JNI entry point, factored into
         # a helper solely to call it without a Java VM in the native regression.
